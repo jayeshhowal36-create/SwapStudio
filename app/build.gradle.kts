@@ -8,11 +8,13 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.swapstudio.app"
+        // Diagnostic package ID: installs alongside the original app if the
+        // original package/signature is the source of the install conflict.
+        applicationId = "com.swapstudio.diagnostic"
         minSdk = 23
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1-diagnostic"
     }
 
     compileOptions {
