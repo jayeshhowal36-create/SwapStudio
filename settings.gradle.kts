@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "SwapStudio"
-include(":app")
+include(":app", ":installtest")
