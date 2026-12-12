@@ -4,7 +4,9 @@ import android.app.Activity
 import android.os.Bundle
 import android.content.Intent
 import android.net.Uri
+import android.graphics.Bitmap
 import android.graphics.Typeface
+import android.media.MediaMetadataRetriever
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
@@ -13,12 +15,16 @@ import android.widget.Toast
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
+import com.google.android.gms.tasks.Tasks
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private val IMAGE_REQUEST = 101
     private val VIDEO_REQUEST = 102
+    private var selectedVideo: Uri? = null
+    private val executor = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,20 +52,21 @@ class MainActivity : Activity() {
 
         val photoButton = Button(this)
         photoButton.text = "Select Reference Photo"
-        photoButton.setOnClickListener {
-            selectImage()
-        }
+        photoButton.setOnClickListener { selectImage() }
 
         val videoButton = Button(this)
         videoButton.text = "Select Video"
-        videoButton.setOnClickListener {
-            selectVideo()
-        }
+        videoButton.setOnClickListener { selectVideo() }
+
+        val scanButton = Button(this)
+        scanButton.text = "Scan Video Faces"
+        scanButton.setOnClickListener { scanVideo() }
 
         layout.addView(title)
         layout.addView(subtitle)
         layout.addView(photoButton)
         layout.addView(videoButton)
+        layout.addView(scanButton)
         layout.addView(status)
 
         setContentView(layout)
@@ -87,13 +94,13 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
 
         if (resultCode != RESULT_OK) return
-
         val uri = data?.data ?: return
 
         when (requestCode) {
             IMAGE_REQUEST -> detectFaces(uri)
             VIDEO_REQUEST -> {
-                status.text = "Video selected: $uri"
+                selectedVideo = uri
+                status.text = "Video selected. Tap Scan Video Faces."
                 Toast.makeText(
                     this,
                     "Video selected successfully",
@@ -119,14 +126,89 @@ class MainActivity : Activity() {
 
             detector.process(image)
                 .addOnSuccessListener { faces ->
-                    status.text =
-                        "Photo checked. Faces detected: ${faces.size}"
+                    status.text = "Photo checked. Faces detected: ${faces.size}"
                 }
                 .addOnFailureListener {
                     status.text = "Could not check photo"
                 }
         } catch (e: Exception) {
             status.text = "Unable to open photo"
+        }
+    }
+
+    private fun scanVideo() {
+        val uri = selectedVideo
+
+        if (uri == null) {
+            status.text = "First select a video"
+            return
+        }
+
+        status.text = "Scanning video frames..."
+
+        executor.execute {
+            var retriever: MediaMetadataRetriever? = null
+
+            try {
+                retriever = MediaMetadataRetriever()
+                retriever.setDataSource(this, uri)
+
+                val durationText = retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_DURATION
+                )
+
+                val durationMs = durationText?.toLongOrNull() ?: 0L
+
+                if (durationMs <= 0L) {
+                    runOnUiThread {
+                        status.text = "Could not read video duration"
+                    }
+                    return@execute
+                }
+
+                val detector = FaceDetection.getClient(
+                    FaceDetectorOptions.Builder()
+                        .setPerformanceMode(
+                            FaceDetectorOptions.PERFORMANCE_MODE_FAST
+                        )
+                        .build()
+                )
+
+                var totalFaces = 0
+                var framesChecked = 0
+
+                val frameCount = 8
+
+                for (i in 0 until frameCount) {
+                    val timeMs = (durationMs * i) / frameCount
+                    val bitmap: Bitmap? = retriever.getFrameAtTime(
+                        timeMs * 1000,
+                        MediaMetadataRetriever.OPTION_CLOSEST
+                    )
+
+                    if (bitmap != null) {
+                        val image = InputImage.fromBitmap(bitmap, 0)
+                        val faces = Tasks.await(detector.process(image))
+                        totalFaces += faces.size
+                        framesChecked++
+                        bitmap.recycle()
+                    }
+                }
+
+                detector.close()
+
+                runOnUiThread {
+                    status.text =
+                        "Scan complete!\nFrames checked: $framesChecked\nFaces found across frames: $totalFaces"
+                }
+
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status.text = "Video scan failed. Try another video."
+                }
+            } finally {
+                retriever?.release()
+            }
         }
     }
 }
